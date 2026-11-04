@@ -1,0 +1,677 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------------------------------------------------------------
+%  Pacchetti
+% ---------------------------------------------------------------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[italian,provide=*]{babel}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage[table]{xcolor}
+\usepackage{listings}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{positioning,fit,backgrounds,calc}
+\usepackage[hidelinks]{hyperref}
+
+% ---------------------------------------------------------------
+%  Stile
+% ---------------------------------------------------------------
+\definecolor{supsired}{RGB}{200,16,46}
+\definecolor{codebg}{RGB}{246,246,246}
+\definecolor{codecomment}{RGB}{110,110,110}
+
+\lstdefinestyle{shell}{
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\small,
+  commentstyle=\color{codecomment},
+  breaklines=true,
+  breakatwhitespace=false,
+  frame=single,
+  rulecolor=\color{gray!40},
+  framesep=4pt,
+  xleftmargin=6pt,
+  xrightmargin=6pt,
+  showstringspaces=false,
+  columns=fullflexible,
+  keepspaces=true,
+  upquote=true,
+  literate={à}{{\`a}}1 {è}{{\`e}}1 {é}{{\'e}}1 {ì}{{\`i}}1 {ò}{{\`o}}1 {ù}{{\`u}}1
+}
+\lstset{style=shell}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\lhead{System Management e Sistemi di Difesa}
+\rhead{Gruppo 3}
+\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\newcommand{\ip}[1]{\texttt{#1}}
+
+% ---------------------------------------------------------------
+\begin{document}
+
+% ---------------------------------------------------------------
+%  Frontespizio
+% ---------------------------------------------------------------
+\begin{titlepage}
+  \centering
+  \vspace*{2cm}
+  {\large SUPSI -- Dipartimento Tecnologie Innovative\par}
+  \vspace{0.5cm}
+  {\large System Management e Sistemi di Difesa\par}
+  \vspace{2.5cm}
+  {\color{supsired}\rule{\linewidth}{1pt}\par}
+  \vspace{0.4cm}
+  {\Huge\bfseries Report di laboratorio\par}
+  \vspace{0.3cm}
+  {\Large Esercizi di System Management 1 -- 3\par}
+  \vspace{0.4cm}
+  {\color{supsired}\rule{\linewidth}{1pt}\par}
+  \vspace{1.2cm}
+  {\large Host VMware ESXi, Active Directory, web server in DMZ e snapshot\par}
+  \vfill
+  {\large\bfseries Gruppo 3\par}
+  \vspace{0.3cm}
+  {\large Andrea Pezzolla \\ Giovanni Russo\par}
+  \vspace{1.5cm}
+  {\large Viganello, novembre 2026\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ===============================================================
+\section{Panoramica dell'infrastruttura}
+% ===============================================================
+
+Il gruppo di lavoro ha il numero \textbf{3}: da questo numero derivano tutti gli
+indirizzamenti di gestione e delle reti realizzate (\ip{.103} per l'host e per
+la WAN del firewall, \ip{192.168.103.0/24} per la LAN, \ip{172.16.103.0/24}
+per la DMZ).
+
+L'intera infrastruttura è virtualizzata su un unico host VMware ESXi. Il
+firewall pfSense separa tre reti: la WAN (rete del laboratorio), la LAN interna
+con il domain controller e i client, e la DMZ che ospita il web server.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=1.2cm,
+  dev/.style={draw, rounded corners=3pt, fill=white, align=center,
+              minimum width=2.6cm, minimum height=1.1cm, font=\small},
+  fw/.style={draw, fill=supsired!15, rounded corners=3pt, align=center,
+             minimum width=2.6cm, minimum height=1.3cm, font=\small\bfseries},
+  net/.style={font=\scriptsize\itshape, text=gray!70!black},
+  every edge/.style={draw, thick}
+]
+  % Rete laboratorio
+  \node[dev, fill=gray!10] (lab) {Rete laboratorio\\\ip{10.246.50.0/24}};
+
+  % Firewall
+  \node[fw, below=1.3cm of lab] (fw) {pfSense\\\normalfont\scriptsize 2026\_FW};
+
+  % LAN
+  \node[dev, below left=1.6cm and 1.2cm of fw]  (win10) {Win10 Pro\\\ip{.101} -- PC-W103};
+  \node[dev, left=0.4cm of win10]                (srv)   {Win Server (AD)\\\ip{.10}};
+  \node[dev, right=0.4cm of win10]               (lin)   {Lubuntu 24.04\\\ip{.110} -- PC-L103};
+
+  % DMZ
+  \node[dev, right=2.2cm of fw] (web) {Web server\\(Apache)\\\ip{172.16.103.10}};
+
+  % collegamenti
+  \draw[thick] (lab) -- node[right, font=\scriptsize]{WAN \ip{10.246.50.103}} (fw);
+  \draw[thick] (fw) -- node[above, font=\scriptsize]{DMZ \ip{.1}} (web);
+
+  \coordinate (bus) at ($(fw.south)+(0,-0.8)$);
+  \draw[thick] (fw.south) -- node[right, font=\scriptsize]{LAN \ip{192.168.103.1}} (bus);
+  \draw[thick] (srv.north |- bus) -- (lin.north |- bus);
+  \draw[thick] (srv.north) -- (srv.north |- bus);
+  \draw[thick] (win10.north) -- (win10.north |- bus);
+  \draw[thick] (lin.north) -- (lin.north |- bus);
+
+  % riquadri di rete
+  \begin{scope}[on background layer]
+    \node[draw=blue!50, dashed, fill=blue!4, rounded corners, inner sep=8pt,
+          fit=(srv)(win10)(lin)(bus), label={[net]below:LAN \ip{192.168.103.0/24}}] {};
+    \node[draw=orange!70, dashed, fill=orange!6, rounded corners, inner sep=8pt,
+          fit=(web), label={[net]below:DMZ \ip{172.16.103.0/24}}] {};
+    \node[draw=gray!60, rounded corners, inner sep=14pt,
+          fit=(fw)(srv)(lin)(web),
+          label={[font=\scriptsize\bfseries, anchor=north east]south east:Host VMware ESXi \ip{10.246.51.103}}] {};
+  \end{scope}
+\end{tikzpicture}
+\caption{Schema di rete dell'infrastruttura del gruppo 3.}
+\label{fig:schema}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{gray!8}{white}
+\begin{tabularx}{\linewidth}{l l l X}
+\toprule
+\textbf{Macchina} & \textbf{Rete} & \textbf{Indirizzo IP} & \textbf{Note} \\
+\midrule
+Host ESXi 6.7        & Laboratorio & \ip{10.246.51.103}  & Gestione via browser, utente \texttt{root} \\
+2026\_FW (pfSense)    & WAN         & \ip{10.246.50.103}  & Interfaccia verso la rete del laboratorio \\
+                      & LAN         & \ip{192.168.103.1}  & Gateway della LAN, interfaccia web di gestione \\
+                      & DMZ         & \ip{172.16.103.1}   & Gateway della DMZ \\
+2025\_MSServer        & LAN         & \ip{192.168.103.10} & Domain controller \texttt{myDomain}, utente \texttt{Administrator} \\
+2026\_Win10\_Client   & LAN         & \ip{192.168.103.101}& Nome PC \texttt{PC-W103} \\
+2026\_Linux24         & LAN         & \ip{192.168.103.110}& Lubuntu 24.04, nome PC \texttt{PC-L103} \\
+2026\_WebServer       & DMZ         & \ip{172.16.103.10}  & Ubuntu Server 24.04 + Apache, utente \texttt{webserver-03} \\
+\bottomrule
+\end{tabularx}
+\caption{Riepilogo delle macchine e degli indirizzi. Per tutte le macchine
+dove non è indicato diversamente è stata usata la password del laboratorio.}
+\label{tab:indirizzi}
+\end{table}
+
+% ===============================================================
+\section{Esercizio 1 -- Installazione dell'host VMware ESXi}
+% ===============================================================
+
+\subsection{Installazione dell'hypervisor}
+
+A partire dall'immagine di installazione presa dalla cartella condivisa del
+laboratorio è stato installato \textbf{VMware ESXi 6.7} sul server assegnato
+al gruppo. Durante
+l'installazione è stata impostata la password dell'utente \texttt{root}
+indicata nella consegna.
+
+Terminata l'installazione, dalla console diretta dell'host (schermo e tastiera,
+menu \emph{Configure Management Network}) è stata configurata la rete di
+gestione:
+
+\begin{itemize}[nosep]
+  \item indirizzo IPv4 statico \ip{10.246.51.103};
+  \item protocollo IPv6 disabilitato (richiede il riavvio dell'host).
+\end{itemize}
+
+\subsection{Accesso via browser e risorse dell'host}
+
+Dal computer dell'aula ci si è collegati all'interfaccia web di gestione
+all'indirizzo \url{https://10.246.51.103}, con utente \texttt{root}. Dalla
+pagina \emph{Host} sono state verificate le risorse disponibili (numero di CPU,
+quantità di RAM e storage); dalla sezione \emph{Storage} è stato verificato il
+datastore e il numero di dischi installati.
+
+\subsection{Gestione delle immagini ISO}
+
+Nel datastore è stata creata la cartella \texttt{ISO}
+(\emph{Storage} $\rightarrow$ \emph{Datastore browser} $\rightarrow$
+\emph{Create directory}). Le immagini ISO necessarie sono state prese dalla
+cartella condivisa in rete \texttt{\textbackslash\textbackslash 10.246.50.253}
+e caricate nella cartella \texttt{ISO} con la funzione \emph{Upload}. Queste ISO
+sono state poi usate per installare tutte le macchine virtuali.
+
+\subsection{Creazione delle macchine virtuali}
+
+Sull'host sono state create (\emph{Create/Register VM}) le seguenti macchine
+virtuali, montando come lettore CD/DVD la ISO corrispondente dal datastore:
+
+\begin{itemize}[nosep]
+  \item \texttt{2026\_Linux24} -- Lubuntu 24.04;
+  \item \texttt{2026\_Win10\_Client} -- Microsoft Windows 10 Professional;
+  \item \texttt{2026\_FW} -- firewall pfSense.
+\end{itemize}
+
+Su tutte le macchine sono stati installati i \textbf{VMware Tools}
+(\emph{Guest OS} $\rightarrow$ \emph{Install VMware Tools} su Windows, pacchetto
+\texttt{open-vm-tools} su Linux). Migliorano le prestazioni grafiche, la
+gestione della tastiera internazionale, la sincronizzazione dell'ora e
+abilitano il copia-incolla tra host e VM.
+
+\subsection{Configurazione degli indirizzi}
+
+Dopo l'installazione sono stati assegnati gli indirizzi statici riportati in
+tabella~\ref{tab:indirizzi}. Sul firewall pfSense sono state configurate le
+interfacce WAN (\ip{10.246.50.103}) e LAN (\ip{192.168.103.1/24}); i client
+usano \ip{192.168.103.1} come gateway predefinito.
+
+L'interfaccia web di gestione di pfSense è stata raggiunta dal client Windows 10
+inserendo nel browser l'indirizzo LAN del firewall,
+\url{https://192.168.103.1}, e accedendo con le credenziali di default di
+pfSense.
+
+% ===============================================================
+\section{Esercizio 2 -- Domain controller Microsoft Windows}
+% ===============================================================
+
+\subsection{Installazione del server}
+
+È stata creata la macchina virtuale \texttt{2025\_MSServer} con Microsoft
+Windows Server, collegata alla LAN con indirizzo statico \ip{192.168.103.10}
+(gateway \ip{192.168.103.1}). L'accesso amministrativo avviene con l'utente
+\texttt{Administrator}.
+
+\subsection{Promozione a domain controller}
+
+Da \emph{Server Manager} $\rightarrow$ \emph{Add Roles and Features} è stato
+installato il ruolo \textbf{Active Directory Domain Services}. Al termine il
+server è stato promosso a domain controller (\emph{Promote this server to a
+domain controller}) creando una nuova foresta con dominio \texttt{myDomain}.
+Durante la promozione viene installato anche il servizio DNS, necessario ai
+client per individuare il domain controller.
+
+\subsection{Utenti e gruppi}
+
+In \emph{Active Directory Users and Computers} sono stati creati i quattro
+utenti \texttt{usr01}--\texttt{usr04}, tutti con la password del laboratorio, e
+tre gruppi di sicurezza con ambito globale:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{l l}
+\toprule
+\textbf{Gruppo} & \textbf{Membri} \\
+\midrule
+\texttt{UsrGroup\_A} & \texttt{usr01}, \texttt{usr02} \\
+\texttt{UsrGroup\_B} & \texttt{usr01}, \texttt{usr02}, \texttt{usr03} \\
+\texttt{UsrGroup\_C} & \texttt{usr04}, \texttt{UsrGroup\_A} (gruppo annidato) \\
+\bottomrule
+\end{tabular}
+\caption{Gruppi del dominio e relativi membri.}
+\end{table}
+
+\texttt{UsrGroup\_C} contiene un altro gruppo: di conseguenza anche
+\texttt{usr01} e \texttt{usr02} ne sono membri indirettamente. Lo si può
+verificare in PowerShell:
+
+\begin{lstlisting}
+Get-ADGroupMember -Identity UsrGroup_C -Recursive | Select-Object Name
+# risultato: usr04, usr01, usr02
+\end{lstlisting}
+
+Agli utenti non sono stati dati diritti amministrativi: appartengono solo al
+gruppo predefinito \texttt{Domain Users} e ai gruppi creati sopra.
+
+\subsection{Criteri delle password}
+
+I criteri delle password valgono per tutto il dominio e sono stati impostati
+nella \emph{Default Domain Policy} (\emph{Group Policy Management}
+$\rightarrow$ \emph{Computer Configuration} $\rightarrow$ \emph{Policies}
+$\rightarrow$ \emph{Windows Settings} $\rightarrow$ \emph{Security Settings}
+$\rightarrow$ \emph{Account Policies} $\rightarrow$ \emph{Password Policy}):
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{l l}
+\toprule
+\textbf{Criterio} & \textbf{Valore} \\
+\midrule
+Maximum password age & 5 giorni (cambio forzato dopo 5 giorni) \\
+Password must meet complexity requirements & Enabled \\
+Minimum password length & 8 caratteri \\
+\bottomrule
+\end{tabular}
+\caption{Criteri delle password applicati al dominio.}
+\end{table}
+
+Con la complessità attiva, una password deve:
+\begin{itemize}[nosep]
+  \item non contenere il nome dell'account o parti del nome completo dell'utente;
+  \item contenere caratteri di almeno tre di queste quattro categorie:
+        maiuscole, minuscole, cifre, caratteri speciali.
+\end{itemize}
+
+Per applicare subito i criteri senza attendere l'aggiornamento periodico è
+stato eseguito sul domain controller:
+
+\begin{lstlisting}
+gpupdate /force
+\end{lstlisting}
+
+\paragraph{Verifica sull'utente \texttt{usr02}.}
+È stata cambiata la password dell'utente \texttt{usr02}
+(\emph{Reset Password} in \emph{Active Directory Users and Computers}).
+Una password semplice come \texttt{password} viene rifiutata con il messaggio
+che la password non soddisfa i requisiti di lunghezza, complessità o
+cronologia. Una password che rispetta i requisiti (ad esempio con
+maiuscole, minuscole, cifre e un carattere speciale) viene invece accettata.
+
+\subsection{Inserimento dei client nel dominio}
+
+\paragraph{Client Windows 10 (\texttt{PC-W103}).}
+Come server DNS del client è stato impostato il domain controller
+(\ip{192.168.103.10}): senza questa impostazione il client non riesce a trovare
+il dominio. Poi, da \emph{Impostazioni di sistema} $\rightarrow$
+\emph{Nome computer} $\rightarrow$ \emph{Cambia}, il computer è stato
+aggiunto al dominio \texttt{myDomain} con le credenziali di
+\texttt{Administrator}. Dopo il riavvio è possibile accedere con gli utenti del
+dominio (ad esempio \texttt{myDomain\textbackslash usr01}).
+
+\paragraph{Client Linux (\texttt{PC-L103}).}
+Il client Lubuntu è stato aggiunto al dominio con \texttt{realmd} e
+\texttt{sssd}:
+
+\begin{lstlisting}
+sudo apt install -y realmd sssd sssd-tools adcli samba-common-bin \
+                    packagekit krb5-user
+realm discover myDomain           # verifica che il dominio sia raggiungibile
+sudo realm join -U Administrator myDomain
+realm list                        # mostra il dominio a cui il client e' unito
+\end{lstlisting}
+
+Su questa macchina abbiamo avuto diversi problemi di risoluzione DNS: il client
+Linux non riusciva a trovare il domain controller e quindi non poteva unirsi
+al dominio. Il problema è stato risolto con l'aiuto del docente. Come per il
+client Windows, il presupposto è che il client usi il domain controller come
+server DNS, perché è il DNS di Active Directory a pubblicare i record che
+indicano dove si trova il domain controller.
+
+\subsection{Domanda: Windows 10 Professional o Home?}
+
+\textbf{Domanda:} per quali ragioni si usa una stazione MS Windows 10
+Professional e una macchina MS Windows 10 Home non può essere usata per
+un'installazione del genere?
+
+\textbf{Risposta:} Windows 10 Home non supporta l'unione a un dominio Active
+Directory. Microsoft riserva questa funzione alle edizioni pensate per le
+aziende (Pro, Enterprise, Education). Su Windows 10 Home, nelle impostazioni del
+computer manca del tutto l'opzione per entrare in un dominio. Di conseguenza
+una macchina Home:
+\begin{itemize}[nosep]
+  \item non può essere gestita centralmente tramite le Group Policy del dominio
+        (ad esempio i criteri delle password configurati sopra);
+  \item non permette il login con gli account del dominio: si possono usare
+        solo account locali o Microsoft.
+\end{itemize}
+
+% ===============================================================
+\section{Esercizio 3 -- Web server in DMZ e snapshot}
+% ===============================================================
+
+\subsection{Creazione del web server}
+
+Come web server è stata creata la macchina \texttt{2026\_WebServer} con
+\textbf{Ubuntu Server 24.04} e \textbf{Apache}: il sistema è leggero,
+senza interfaccia grafica, e il gruppo conosceva già Ubuntu.
+Durante l'installazione è stato creato l'utente \texttt{webserver-03} (con la
+password del laboratorio) ed è stato installato il server OpenSSH.
+
+\paragraph{Configurazione di rete.}
+Su Ubuntu Server 24.04 la rete si configura con \emph{netplan}. Il file creato
+dall'installatore (\texttt{00-installer-config.yaml}) è stato sostituito con
+una configurazione statica nella DMZ. Prima è stato impedito a
+\emph{cloud-init} di sovrascriverla:
+
+\begin{lstlisting}
+echo "network: {config: disabled}" | \
+  sudo tee /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+sudo mv /etc/netplan/00-installer-config.yaml ~/00-installer-config.yaml.bak
+
+echo "network: {version: 2, ethernets: {ens160: {dhcp4: false, addresses: [172.16.103.10/24], routes: [{to: default, via: 172.16.103.1}], nameservers: {addresses: [172.16.103.1]}}}}" | \
+  sudo tee /etc/netplan/01-dmz.yaml
+sudo chmod 600 /etc/netplan/01-dmz.yaml
+sudo netplan apply
+\end{lstlisting}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{l l}
+\toprule
+\textbf{Parametro} & \textbf{Valore} \\
+\midrule
+Indirizzo & \ip{172.16.103.10/24} \\
+Gateway   & \ip{172.16.103.1} (interfaccia DMZ di pfSense) \\
+DNS       & \ip{172.16.103.1} (DNS resolver di pfSense) \\
+\bottomrule
+\end{tabular}
+\caption{Configurazione di rete del web server.}
+\end{table}
+
+\paragraph{Installazione di Apache.}
+Apache è stato installato dai repository di Ubuntu, insieme ai VMware Tools
+(\texttt{open-vm-tools}). È stata poi sostituita la pagina di default con una
+pagina di test riconoscibile:
+
+\begin{lstlisting}
+sudo apt update && sudo apt install -y apache2 open-vm-tools
+sudo systemctl enable --now apache2
+systemctl status apache2          # active (running)
+
+echo "<h1>Gruppo 3 - Web Server</h1>" | sudo tee /var/www/html/index.html
+curl http://localhost             # verifica locale
+\end{lstlisting}
+
+\paragraph{Verifica dal client Windows 10.}
+Dal client \texttt{PC-W103} (\ip{192.168.103.101}), aprendo nel browser
+l'indirizzo \url{http://172.16.103.10}, viene mostrata la pagina del web
+server. Il traffico passa dal firewall, che instrada tra LAN e DMZ.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.9\linewidth]{img/web_win10.jpg}
+  \caption{Pagina del web server raggiunta dal client Windows 10, aperto dalla
+  console dell'host ESXi.}
+  \label{fig:web-win10}
+\end{figure}
+
+\subsection{vSwitch e port group della DMZ}
+
+Per isolare la DMZ è stato creato su ESXi un virtual switch dedicato:
+
+\begin{itemize}[nosep]
+  \item \emph{Networking} $\rightarrow$ \emph{Virtual switches} $\rightarrow$
+        \emph{Add standard virtual switch}: \texttt{vSwitch\_DMZ},
+        \textbf{senza uplink} fisico. In questo modo la DMZ è raggiungibile
+        solo passando dal firewall;
+  \item \emph{Networking} $\rightarrow$ \emph{Port groups} $\rightarrow$
+        \emph{Add port group}: port group \texttt{DMZ} associato a
+        \texttt{vSwitch\_DMZ}.
+\end{itemize}
+
+Al port group \texttt{DMZ} sono stati collegati, da \emph{Edit settings}:
+\begin{itemize}[nosep]
+  \item una nuova scheda di rete di \texttt{2026\_FW}, che in pfSense è stata
+        assegnata (\emph{Interfaces} $\rightarrow$ \emph{Assignments}) come
+        interfaccia \texttt{DMZ} con indirizzo statico
+        \ip{172.16.103.1/24};
+  \item la scheda di rete di \texttt{2026\_WebServer}.
+\end{itemize}
+
+\subsection{Port forwarding dalla WAN}
+
+Per rendere il web server raggiungibile dalla rete del laboratorio è stata
+creata una regola di port forwarding su pfSense
+(\emph{Firewall} $\rightarrow$ \emph{NAT} $\rightarrow$ \emph{Port Forward}):
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{l l}
+\toprule
+\textbf{Campo} & \textbf{Valore} \\
+\midrule
+Interface               & WAN \\
+Protocol                & TCP \\
+Destination             & WAN address \\
+Destination port range  & HTTP (80) \\
+Redirect target IP      & \ip{172.16.103.10} \\
+Redirect target port    & HTTP (80) \\
+Filter rule association & Add associated filter rule \\
+\bottomrule
+\end{tabular}
+\caption{Regola di port forwarding verso il web server.}
+\end{table}
+
+L'opzione \emph{Add associated filter rule} crea automaticamente sulla WAN la
+regola che permette il traffico TCP verso \ip{172.16.103.10} sulla porta 80.
+
+La rete del laboratorio (\ip{10.246.50.0/24}) è una rete privata. Per questo
+nelle impostazioni dell'interfaccia WAN è stata disattivata l'opzione
+\emph{Block private networks and loopback addresses}: altrimenti pfSense
+avrebbe scartato le richieste provenienti dai PC dell'aula.
+
+Il test è stato fatto dal PC dell'aula aprendo
+\url{http://10.246.50.103}: pfSense riceve la richiesta sulla WAN e la inoltra
+al web server in DMZ. Il test non va fatto da un client della LAN, perché
+raggiungere l'indirizzo WAN dall'interno richiederebbe il NAT reflection, che
+in pfSense è disattivato di default.
+
+\subsection{Regole del firewall tra LAN e DMZ}
+
+L'obiettivo è che la LAN possa raggiungere il web server, ma che la DMZ non
+possa vedere la LAN. Se il web server venisse compromesso, l'attaccante non
+deve poter raggiungere le macchine interne.
+
+\paragraph{LAN.}
+Non è stato necessario modificare nulla: la regola di default
+\emph{Default allow LAN to any rule} permette già alla LAN di raggiungere la
+DMZ. Poiché pfSense è un firewall \emph{stateful}, le risposte del web server
+alle connessioni aperte dalla LAN vengono lasciate passare automaticamente.
+
+\paragraph{DMZ.}
+Su una nuova interfaccia pfSense blocca tutto il traffico finché non vengono
+aggiunte regole. Sull'interfaccia DMZ sono state create due regole, in
+quest'ordine:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{c l l l l l}
+\toprule
+\textbf{\#} & \textbf{Azione} & \textbf{Protocollo} & \textbf{Sorgente} & \textbf{Destinazione} & \textbf{Scopo} \\
+\midrule
+1 & \textbf{Block} & any & DMZ subnets & LAN subnets & la DMZ non vede la LAN \\
+2 & Pass           & any & DMZ subnets & any         & aggiornamenti e DNS \\
+\bottomrule
+\end{tabular}
+\caption{Regole sull'interfaccia DMZ.}
+\end{table}
+
+pfSense applica la prima regola che corrisponde al pacchetto, quindi il blocco
+verso la LAN deve stare sopra la regola che permette il resto. Sulla regola di
+blocco è stato attivato il logging, per poter vedere i tentativi bloccati in
+\emph{Status} $\rightarrow$ \emph{System Logs} $\rightarrow$ \emph{Firewall}.
+
+\paragraph{Verifica.}
+Le regole sono state verificate con i test riportati in tabella.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{l l l}
+\toprule
+\textbf{Test} & \textbf{Da} & \textbf{Risultato} \\
+\midrule
+\url{http://172.16.103.10} nel browser & Win10 (LAN)       & pagina visualizzata \\
+\texttt{ping 172.16.103.10}            & Win10 (LAN)       & risponde \\
+\texttt{ping 192.168.103.110}          & web server (DMZ)  & nessuna risposta (bloccato) \\
+\texttt{ping 192.168.103.1}            & web server (DMZ)  & nessuna risposta (bloccato) \\
+\texttt{ping 8.8.8.8}                  & web server (DMZ)  & risponde \\
+\bottomrule
+\end{tabular}
+\caption{Verifica delle regole tra LAN e DMZ.}
+\end{table}
+
+Come destinazione del test dalla DMZ è stato usato il client Linux e non il
+client Windows: Windows blocca già di suo i ping in ingresso, quindi un ping
+fallito verso di esso non dimostrerebbe che il blocco è del firewall.
+
+\subsection{Snapshot della macchina virtuale Windows 10}
+
+\paragraph{Procedura.}
+\begin{enumerate}[nosep]
+  \item Da ESXi, su \texttt{2026\_Win10\_Client}: \emph{Actions} $\rightarrow$
+        \emph{Snapshots} $\rightarrow$ \emph{Take snapshot}, con un nome
+        descrittivo (ad esempio \texttt{Prima\_modifiche}).
+  \item Sul client sono state apportate alcune modifiche: un file di testo e un
+        collegamento creati sul desktop.
+  \item Da \emph{Snapshots} $\rightarrow$ \emph{Manage snapshots} è stato
+        selezionato lo snapshot ed eseguito il \emph{Restore}.
+  \item Dopo il ripristino il file di testo e il collegamento non erano più
+        presenti: la macchina è tornata esattamente allo stato del momento
+        dello snapshot.
+\end{enumerate}
+
+\paragraph{Cosa contiene uno snapshot.}
+Uno snapshot salva lo stato della macchina virtuale in un preciso momento:
+\begin{itemize}[nosep]
+  \item lo stato dei \textbf{dischi virtuali}: da quel momento il disco
+        originale diventa di sola lettura e tutte le scritture finiscono in un
+        nuovo disco \emph{delta};
+  \item la \textbf{configurazione} della VM (hardware virtuale, impostazioni);
+  \item facoltativamente, il contenuto della \textbf{memoria RAM}, se si
+        seleziona \emph{Snapshot the virtual machine's memory}. In questo caso
+        il ripristino riporta la VM accesa, con i programmi aperti.
+\end{itemize}
+
+\paragraph{Dove viene memorizzato.}
+Gli snapshot sono salvati nel datastore, nella stessa cartella della macchina
+virtuale (\emph{Storage} $\rightarrow$ \emph{Datastore browser} $\rightarrow$
+\texttt{2026\_Win10\_Client}):
+
+\begin{table}[H]
+\centering
+\small
+\rowcolors{2}{gray!8}{white}
+\begin{tabularx}{\linewidth}{l X l}
+\toprule
+\textbf{File} & \textbf{Contenuto} & \textbf{Dimensione} \\
+\midrule
+\texttt{.vmsd} & database degli snapshot: elenco, nomi e gerarchia & \dots \\
+\texttt{-Snapshot1.vmsn} & stato e configurazione della VM al momento dello snapshot & \dots \\
+\texttt{-000001.vmdk} & descrittore del disco delta & \dots \\
+\texttt{-000001-sesparse.vmdk} & disco delta: solo i blocchi modificati dopo lo snapshot & \dots \\
+\texttt{-Snapshot1.vmem} & contenuto della RAM (solo se incluso nello snapshot) & \dots \\
+\bottomrule
+\end{tabularx}
+\caption{File di uno snapshot nel datastore.}
+\end{table}
+
+Il disco delta appena creato occupa pochissimo spazio e cresce man mano che la
+VM scrive sul disco, fino alla dimensione del disco originale. Lo snapshot
+dipende dal disco originale: senza di esso è inutilizzabile. Per questo uno
+snapshot non sostituisce un backup, ed è bene non tenerlo a lungo, perché il
+disco delta continua a crescere e rallenta la VM.
+
+% ===============================================================
+\section{Problemi riscontrati}
+% ===============================================================
+
+\paragraph{DNS per l'unione del client Linux al dominio (es.~2).}
+Il client Linux non riusciva a individuare il domain controller tramite DNS e
+quindi non riusciva a unirsi ad Active Directory. Il problema è stato risolto
+con l'aiuto del docente.
+
+\paragraph{Configurazione netplan del web server (es.~3).}
+La rete del web server non era stata configurata durante l'installazione ed è
+stata impostata in seguito con netplan. Il primo file YAML, scritto su più
+righe dalla console di ESXi, veniva rifiutato da \texttt{netplan apply} con
+l'errore \emph{invalid YAML: could not find expected ':'}: l'indentazione si
+era persa durante l'inserimento. Il problema è stato risolto scrivendo la
+configurazione in una sola riga (sintassi YAML \emph{flow}), che non dipende
+dall'indentazione.
+
+% ===============================================================
+\section{Conclusioni}
+% ===============================================================
+
+Negli esercizi 1--3 il gruppo ha realizzato un'infrastruttura completa su un
+singolo host VMware ESXi: un firewall pfSense con tre reti (WAN, LAN, DMZ), un
+dominio Active Directory con client Windows e Linux, e un web server isolato
+in DMZ. Il web server è raggiungibile sia dalla LAN sia dalla rete del
+laboratorio tramite port forwarding, mentre dalla DMZ non è possibile accedere
+alla LAN. Infine gli snapshot hanno permesso di riportare una VM a uno stato
+precedente in pochi secondi.
+
+\end{document}
